@@ -90,22 +90,56 @@ framework did X" when X is the entire point of the project.
   plugin, returns per-test-node-id pass/fail/error sets, not just an exit code.
 - **Regression detector** — pure Python set comparison (§4).
 
+### Repository topology — two separate git repos, never conflated
+
+This project involves **two distinct kinds of git repo that must never touch each
+other**:
+
+1. **The project repo** (`self-correcting-coding-agent`, this repo) — my own
+   authorship, commit history, source code, docs, benchmark definitions, results. The
+   orchestrator never runs a mutating git command against this repo's working tree as
+   part of agent operation.
+2. **Target bug repos** — the small open-source repos the agent is fixing bugs in
+   (Phase 3). Each is cloned into a **sibling directory outside the project repo's
+   working tree entirely**, e.g. `~/Projects/scab-workspace/<bug-id>/`, not nested
+   inside `self-correcting-coding-agent/`. This is where all the checkout / revert /
+   apply-edit / rerun churn happens — one clone per bug, freely mutated and reset.
+
+Keeping them as siblings rather than nesting a clone inside the project repo (even
+`.gitignore`'d) removes an entire class of mistake: there's no scenario where a `git`
+command run from the wrong working directory accidentally touches the project's own
+history, because the two are not in the same tree at all.
+
+**Code-level guard, not just a documentation promise:** every workspace-manager function
+takes an explicit `repo_path` argument and executes via `git -C <repo_path> ...` (never
+relying on inherited process `cwd`), and asserts `repo_path != PROJECT_ROOT` before any
+destructive operation (`checkout --`, `clean`, `reset`). This assertion is cheap
+insurance against a future refactor accidentally pointing the workspace manager at the
+wrong path.
+
 ### Why search/replace blocks instead of unified diffs
 
 Small local models are unreliable at diff *line-number/hunk-header math* — a
 semantically-correct edit frequently fails to apply because the model miscounted context
 lines, polluting results with "patch didn't apply" failures unrelated to code-reasoning
 quality. Search/replace with exact string matching removes that failure mode: either
-`old_string` is found verbatim (apply it) or it isn't (fail loudly, feed back as a
-*distinct* error type from "test still fails").
+`old_string` is found verbatim (apply it) or it isn't.
+
+A failed match, though, conflates two very different things unless we separate them
+deliberately: the model may have proposed the **wrong fix**, or it may have proposed the
+**right fix with a mechanical mismatch** (whitespace, indentation, a near-miss on
+surrounding context). Collapsing these into one "edit failed" bucket would understate the
+model's actual reasoning ability and pollute the eventual failure-mode breakdown in
+Phase 4. See the failure taxonomy below for how these are kept separate.
 
 ## 3. The agent loop, precisely
 
 ```
 INIT
-  - checkout repo at pre-fix commit
-  - run full suite 3x to fingerprint flaky tests (see 4)
-  - record baseline pass/fail/error set B0
+  - checkout target bug repo at pre-fix commit (in scab-workspace/<bug-id>/, not the
+    project repo)
+  - run ONLY the target failing test 3x to confirm it fails consistently (see 4)
+  - run full suite ONCE -> trusted baseline pass/fail/error set B0
   - assert target bug's test is in B0's failing set (sanity check the bug is real)
 
 LOOP (iteration = 1..N, N=4 default, configurable):
@@ -116,32 +150,50 @@ LOOP (iteration = 1..N, N=4 default, configurable):
 
   ACT
     - apply edit block(s) via exact-match search/replace
-      if any block fails to match -> STOP this iteration immediately,
-      feed back "edit did not apply: <which block, why>", go to next iteration
-      (no test run wasted on an unapplicable patch)
+    - if any block fails to match:
+        -> ONE free reformat nudge: show the model the exact mismatch (its
+           old_string vs. the real file content at/near the expected location),
+           ask it to correct only the search string. This nudge does NOT consume
+           an iteration.
+        -> if the nudge also fails to apply: STOP this iteration, log as
+           `malformed_edit` (distinct from `logic_incorrect`, see taxonomy below),
+           feed back to next iteration, and THIS DOES consume one of the N=4 slots
+        -> (no test run wasted on a patch that never applied, in either case)
 
   OBSERVE
     - run full suite -> post-patch set B1 (passed/failed/errored, with node ids)
 
   DECIDE
-    - target test still failing?             -> FAIL, feed traceback back, retry
-    - target passing, but B1 has a           -> FAIL, feed regression list back, retry
+    - target test still failing?             -> FAIL (logic_incorrect), retry
+    - target passing, but B1 has a           -> FAIL (regression), retry
       regression vs B0 (see 4)
     - target passing, zero regressions       -> SUCCESS, stop
     - iteration budget exhausted             -> STOP, mark UNRESOLVED
     - identical patch proposed twice in a    -> STOP, mark NO-PROGRESS
       row (loop detection)
 
-  before next iteration: git checkout -- . (revert to B0 baseline)
+  before next iteration: git checkout -- . (revert target repo to B0 baseline)
 ```
 
-Every terminal state (`SUCCESS`, `UNRESOLVED`, `NO-PROGRESS`) is logged with: iteration
-count, wall-clock time, full diff of the accepted/last-attempted patch, and raw test
-result sets. This is the source of truth for Phase 4/5 analysis — nothing gets
-recomputed after the fact.
+**Failure taxonomy (mutually exclusive, logged per iteration):**
+- `malformed_edit` — edit block never applied even after the one free reformat nudge
+  (mechanical failure, not a reasoning failure)
+- `logic_incorrect` — edit applied cleanly, target test still fails
+- `regression` — edit applied cleanly, target test passes, but a baseline-passing test
+  now fails/errors
+- `no_progress` — identical patch proposed twice in a row (loop detection)
+- `unresolved` — iteration budget exhausted with no success
 
-**Retry cap: N=4** — balances giving the model enough chances to self-correct against
-keeping eval wall-clock time reasonable given full-suite reruns on every iteration.
+Every terminal state is logged with: iteration count, wall-clock time, full diff of the
+accepted/last-attempted patch, raw test result sets, and which failure-taxonomy category
+each iteration landed in. This is the source of truth for Phase 4/5 analysis — nothing
+gets recomputed after the fact.
+
+**Retry cap: N=4**, consumed only by `logic_incorrect`, `regression`, or a
+nudge-exhausted `malformed_edit` — never by a malformed edit that the free reformat
+nudge successfully fixed. This balances giving the model enough chances to self-correct
+*on the actual bug* against keeping eval wall-clock time reasonable given full-suite
+reruns on every iteration, without letting formatting slips eat into that budget.
 
 ## 4. What "regression" means, operationally
 
@@ -151,11 +203,29 @@ pytest node id, always against the *original* baseline — never against the pre
 iteration's result — so a regression can't be laundered by comparing against an
 already-broken intermediate state.
 
-**Flakiness handling:** before the agent touches anything, the full suite runs 3x on the
-untouched baseline. Any test whose result isn't identical across those 3 runs is tagged
-`flaky` and excluded from strict regression accounting — reported separately in the
-write-up ("N tests were flaky and excluded from regression scoring"), not silently
-dropped and not counted against the agent.
+**Flakiness handling — scoped to the target test only.** Before the agent touches
+anything, *only the target failing test* (not the full suite) runs 3x on the untouched
+repo. If it doesn't fail consistently across those 3 runs, the bug itself is flagged
+unsuitable and excluded from the benchmark — a flaky failure signal means we can't
+reliably tell whether a candidate fix actually resolved it. The full suite then runs
+**once** to produce baseline `B0`, treated as a single trusted snapshot for the whole
+bug's lifetime, not re-verified for flakiness on every iteration.
+
+**Why not full-suite flakiness checking:** re-running the entire suite 3x per bug (on
+top of the once-per-iteration reruns already happening) multiplies suite-run cost for
+comparatively little value on curated benchmark repos (Phase 3 deliberately selects
+small, fast, mature test suites where broad flakiness is uncommon) — not worth the
+wall-clock cost on 16GB hardware where the model call and the test run are already
+competing for the same box.
+
+**Residual risk, disclosed rather than hidden:** because full-suite flakiness isn't
+independently verified, it's possible for a non-target test that happens to be flaky to
+get misclassified as a patch-induced regression. This is a known, accepted limitation of
+scoping the flakiness check this way, and it belongs in the write-up's limitations
+section rather than being discovered by an interviewer. If this turns out to matter in
+practice during Phase 4 (e.g. a repo shows a suspiciously named regression), the cheap
+fix is to re-run *only that specific suspected-regressed test* a couple more times before
+finalizing the call — not to fall back to full-suite 3x reruns.
 
 **Collection errors** (e.g. an edit breaks an import and pytest can't collect a test
 file) count as regressions on every test that fails to collect.
@@ -167,25 +237,34 @@ reliability is uneven, and a second point of nondeterminism (did the model forma
 call correctly *and* did the harness parse it correctly) is harder to debug and defend
 than parsing a fenced block in a fixed, prompted format.
 
-```python
-read_file(path: str, start_line: int | None, end_line: int | None) -> str
+All workspace-mutating functions take an explicit `repo_path` (always a path under
+`scab-workspace/`, never the project repo) and internally assert
+`repo_path != PROJECT_ROOT` before executing any destructive git command.
 
-apply_edit(path: str, old_string: str, new_string: str) -> EditResult
+```python
+read_file(repo_path: str, path: str, start_line: int | None, end_line: int | None) -> str
+
+apply_edit(repo_path: str, path: str, old_string: str, new_string: str) -> EditResult
   # EditResult = { success: bool, error: str | None }
   # error in {"not_found", "ambiguous_match(n_occurrences)"}
+  # orchestrator, not this function, owns the one-free-reformat-nudge policy:
+  # apply_edit itself just reports match/no-match, it doesn't retry internally
 
-run_tests(test_path: str | None = None) -> TestResult
+run_tests(repo_path: str, test_path: str | None = None) -> TestResult
   # TestResult = {
   #   passed: set[str], failed: set[str], errored: set[str],
   #   duration_s: float, raw_output: str
   # }
 
-get_diff() -> str             # git diff of working tree, for audit log
-revert_to_baseline() -> None  # git checkout -- .
+get_diff(repo_path: str) -> str             # git diff of working tree, for audit log
+revert_to_baseline(repo_path: str) -> None  # git -C repo_path checkout -- .
+                                             # asserts repo_path != PROJECT_ROOT first
 ```
 
 The model never calls these directly — it emits structured text, the orchestrator
-parses it and invokes these. Every call is logged per iteration.
+parses it and invokes these. Every call is logged per iteration, including `repo_path`,
+so the audit log makes it trivially verifiable after the fact that no operation ever
+touched the project repo.
 
 ## 6. Risks and limitations — flagged now, not discovered later
 
@@ -211,3 +290,8 @@ parses it and invokes these. Every call is logged per iteration.
 - **16GB is genuinely tight.** Eval runs should happen with other heavy apps closed. If
   Phase 1 throughput testing shows unacceptable slowdowns from context length, the
   documented fallback is a lower `num_ctx` or a smaller quant/model.
+- **Flakiness checking is scoped to the target test, not the full suite** (see §4), to
+  keep suite-rerun cost down on this hardware. A non-target test that's independently
+  flaky could be misclassified as a patch-induced regression. Accepted tradeoff, not an
+  oversight — mitigated by curating benchmark repos with mature, low-flakiness suites in
+  Phase 3.
