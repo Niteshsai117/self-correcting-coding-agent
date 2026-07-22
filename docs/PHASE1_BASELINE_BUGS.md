@@ -35,10 +35,20 @@ synthetic/hand-authored bug injection.
 - **Fix commit:** [`a1543fe`](https://github.com/un33k/python-slugify/commit/a1543fe0ae019606bec660d6cf2e70a435ff29e4) — "fixed stopword replacement bug (different separators)"
 - **Bug-state commit (pre-fix):** `a1543fe^` (`4091b44`)
 - **File:** `slugify/slugify.py`, stopword-removal block inside `slugify()`
-- **Bug:** stopword splitting/rejoining hardcodes the separator as `'-'`
-  (`text.split('-')` / `'-'.join(words)`) instead of using the caller's `separator`
-  argument, so stopwords silently fail to be removed whenever a non-default separator
-  is passed.
+- **Bug (correction - direction was stated backwards in an earlier draft of this doc):**
+  `slugify()`'s pipeline replaces all unwanted characters with `'-'` early on, and only
+  substitutes the caller's requested `separator` in for `'-'` at the very end of the
+  function. The stopword-removal block runs *before* that final substitution, so at
+  that point the string is still internally `'-'`-delimited regardless of what
+  `separator` the caller asked for. The buggy code splits/rejoins using `separator`
+  (`text.split(separator)` / `separator.join(words)`) at this stage - which is a no-op
+  splitter when `separator` isn't `'-'`, since the string doesn't contain the caller's
+  separator character yet. The fix hardcodes `'-'` for this split/join (matching the
+  string's actual state at that point in the pipeline); the caller's real separator
+  still gets substituted in correctly by the existing final-step replacement. Net
+  effect either way: stopwords silently aren't removed whenever a non-default separator
+  is requested - the observable symptom described below is accurate, only the earlier
+  mechanism description had the fix/bug direction reversed.
 - **Target failing test:** `test.py::TestSlugification::test_stopwords_with_different_separator`
 - **Confirmed failure mode:**
   ```

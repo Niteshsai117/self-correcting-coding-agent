@@ -6,8 +6,6 @@ search/replace -> run full suite -> report pass/fail.
 Usage: python3 scripts/run_baseline.py <bug-id>
 """
 
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -15,45 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark.bugs import BUGS
 from src import model_client, workspace, test_runner
+from src.bug_setup import setup_workspace
 from src.edit_parser import parse_edit_blocks
 from src.prompts import build_fix_prompt
-
-WORKSPACE_ROOT = Path("/Users/user/Projects/scab-workspace/bugs")
-
-
-def setup_workspace(bug) -> Path:
-    repo_path = WORKSPACE_ROOT / bug.id
-    if repo_path.exists():
-        shutil.rmtree(repo_path)
-    WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
-
-    print(f"[setup] cloning {bug.source_clone_path} -> {repo_path}")
-    subprocess.run(["git", "clone", "--quiet", bug.source_clone_path, str(repo_path)], check=True)
-    subprocess.run(["git", "-C", str(repo_path), "checkout", "--quiet", bug.bug_commit], check=True)
-
-    print(f"[setup] applying target test from {bug.fix_commit} ({bug.test_file_path})")
-    show = subprocess.run(
-        ["git", "-C", str(repo_path), "show", bug.fix_commit, "--", bug.test_file_path],
-        capture_output=True, text=True, check=True,
-    )
-    apply_proc = subprocess.run(
-        ["git", "-C", str(repo_path), "apply", "-"],
-        input=show.stdout, capture_output=True, text=True,
-    )
-    if apply_proc.returncode != 0:
-        raise RuntimeError(f"failed to apply target test patch: {apply_proc.stderr}")
-
-    print("[setup] creating venv + installing deps")
-    subprocess.run(["python3", "-m", "venv", str(repo_path / ".venv")], check=True)
-    python_bin = str(repo_path / ".venv" / "bin" / "python")
-    pip = str(repo_path / ".venv" / "bin" / "pip")
-
-    subprocess.run([pip, "install", "-q", "-e", "."], cwd=repo_path, check=True)
-    subprocess.run([pip, "install", "-q", "pytest", "pytest-socket"], cwd=repo_path, check=True)
-    for cmd in bug.install_cmds:
-        subprocess.run([pip, "install", "-q", *cmd], cwd=repo_path, check=True)
-
-    return repo_path
 
 
 def main(bug_id: str):
