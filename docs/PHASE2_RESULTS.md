@@ -1,5 +1,13 @@
 # Phase 2 — self-correcting agent results
 
+**Superseded numbers below - see `docs/PHASE2_MATCHING_UPGRADE.md` for current
+results.** This doc captures the original nudge-based design (retry-and-hope for
+whitespace mismatches) and is kept as-is for the historical record of why that approach
+was replaced with structural whitespace-normalized matching. `logs/phase2/*.log` has
+been overwritten with the upgraded transcripts, so the log excerpts quoted below no
+longer match the files on disk verbatim - the quotes here are preserved from the
+original run.
+
 Pipeline: `scripts/run_agent.py <bug-id>`. Same model/settings as Phase 1
 (`qwen2.5-coder:7b`, temperature=0, seed=42, num_ctx=8192). Retry cap N=4. Full raw
 transcripts for all three bugs are saved under `logs/phase2/` and are the source of

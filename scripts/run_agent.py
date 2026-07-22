@@ -1,6 +1,14 @@
-"""Phase 2: self-correcting agent with retry loop, malformed-edit reformat nudge, and
-full-suite regression checking. See docs/PHASE0_ARCHITECTURE.md for the design and
-docs/PHASE2_RESULTS.md for results.
+"""Phase 2: self-correcting agent with retry loop and full-suite regression checking.
+
+Design note (upgrade from the original nudge-based approach): whitespace/indentation
+mismatches in SEARCH blocks are now handled structurally by src/workspace.apply_edit
+(whitespace-normalized line matching + auto-reindent of REPLACE to the file's actual
+indentation), not by asking the model to retry and hoping it gets the whitespace right.
+A model retry is now only triggered when the match still fails after whitespace
+normalization - meaning the code content itself is wrong, a real reasoning problem, and
+that now counts normally against the N=4 retry budget rather than being a free nudge.
+See docs/PHASE0_ARCHITECTURE.md for the original design and docs/PHASE2_RESULTS.md /
+docs/PHASE2_MATCHING_UPGRADE.md for results.
 
 Usage: python3 scripts/run_agent.py <bug-id> [--max-iterations N]
 """
@@ -14,12 +22,7 @@ from benchmark.bugs import BUGS
 from src import model_client, workspace, test_runner
 from src.bug_setup import setup_workspace
 from src.edit_parser import parse_edit_blocks
-from src.prompts import (
-    build_fix_prompt,
-    build_no_blocks_reformat_prompt,
-    build_reformat_prompt,
-    build_retry_prompt,
-)
+from src.prompts import build_fix_prompt, build_retry_prompt
 
 DEFAULT_MAX_ITERATIONS = 4
 
@@ -92,66 +95,27 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
         signature = tuple((b.file, b.old, b.new) for b in blocks)
 
         if blocks and signature == last_initial_signature:
-            print("\n!! NO PROGRESS: identical proposal to the previous iteration's initial attempt. Stopping.")
+            print("\n!! NO PROGRESS: identical proposal to the previous iteration. Stopping.")
             final_outcome = "no_progress"
             iteration_logs.append({"iteration": iteration, "outcome": "no_progress"})
             break
         last_initial_signature = signature
 
-        nudge_used = False
-        nudge_succeeded = None
-
         if not blocks:
-            nudge_used = True
-            nudge_prompt = build_no_blocks_reformat_prompt(bug.file_path, current_file_content)
-            print(f"\n--- REFORMAT NUDGE (no blocks parsed) ---")
-            print(nudge_prompt)
-            nudge_response = model_client.generate(nudge_prompt)
-            nudge_text = nudge_response.get("response", "")
-            print(f"\n--- NUDGE RESPONSE ---")
-            print(nudge_text)
-            blocks = parse_edit_blocks(nudge_text)
-            nudge_succeeded = bool(blocks)
-
-        all_ok, failed = (False, []) if not blocks else _apply_blocks(repo_path, blocks)
-
-        if not blocks:
-            pass  # already handled by the no-blocks nudge path above; all_ok stays False
-        elif not all_ok and not nudge_used:
-            # first apply failure this iteration -> one free reformat nudge
-            workspace.revert_to_baseline(repo_path)  # undo any partially-applied blocks
-            nudge_used = True
-            fresh_content = workspace.read_file(repo_path, bug.file_path)
-            nudge_prompt = build_reformat_prompt(
-                bug.file_path, fresh_content, [(b, r.error) for b, r in failed]
-            )
-            print(f"\n--- REFORMAT NUDGE (SEARCH mismatch) ---")
-            print(nudge_prompt)
-            nudge_response = model_client.generate(nudge_prompt)
-            nudge_text = nudge_response.get("response", "")
-            print(f"\n--- NUDGE RESPONSE ---")
-            print(nudge_text)
-            new_blocks = parse_edit_blocks(nudge_text)
-            if new_blocks:
-                all_ok, failed = _apply_blocks(repo_path, new_blocks)
-                blocks = new_blocks
-                nudge_succeeded = all_ok
-            else:
-                nudge_succeeded = False
+            all_ok, failed = False, []
+        else:
+            all_ok, failed = _apply_blocks(repo_path, blocks)
 
         if not blocks or not all_ok:
             workspace.revert_to_baseline(repo_path)
-            print(f"\n!! ITERATION {iteration} RESULT: FAIL (malformed_edit, nudge_used={nudge_used}, "
-                  f"nudge_succeeded={nudge_succeeded})")
-            iteration_logs.append({
-                "iteration": iteration, "outcome": "malformed_edit",
-                "nudge_used": nudge_used, "nudge_succeeded": nudge_succeeded,
-            })
+            error_desc = failed[0][1].error if failed else "no parseable edit block"
+            print(f"\n!! ITERATION {iteration} RESULT: FAIL (malformed_edit: {error_desc})")
+            iteration_logs.append({"iteration": iteration, "outcome": "malformed_edit", "error": error_desc})
             feedback_note = (
-                "Even after a reformatting attempt, your search/replace block(s) still did not "
-                "match the file exactly (or contained no parseable block). Try a smaller, simpler "
-                "edit - ideally a single line - and check indentation character-by-character "
-                "against the file content shown below."
+                f"Your previous SEARCH block did not match the file's content, even with "
+                f"whitespace/indentation normalized (error: {error_desc}). This means the code "
+                f"you searched for doesn't actually appear in the file as written - re-examine "
+                f"the current file content below carefully and propose a corrected fix."
             )
             continue
 
@@ -170,10 +134,7 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
 
         if target_passing and not regressed:
             final_outcome = "success"
-            iteration_logs.append({
-                "iteration": iteration, "outcome": "success",
-                "nudge_used": nudge_used, "nudge_succeeded": nudge_succeeded,
-            })
+            iteration_logs.append({"iteration": iteration, "outcome": "success"})
             print(f"\n>>> ITERATION {iteration} RESULT: SUCCESS")
             break
 
@@ -185,9 +146,7 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
                 f"You need a fix that resolves the target test WITHOUT breaking these."
             )
             iteration_logs.append({
-                "iteration": iteration, "outcome": "regression",
-                "nudge_used": nudge_used, "nudge_succeeded": nudge_succeeded,
-                "regressed": sorted(regressed),
+                "iteration": iteration, "outcome": "regression", "regressed": sorted(regressed),
             })
             print(f"\n!! ITERATION {iteration} RESULT: FAIL (regression: {sorted(regressed)})")
             workspace.revert_to_baseline(repo_path)
@@ -201,10 +160,7 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
                 f"Your fix was applied but the target test still fails. Here is the new "
                 f"traceback:\n\n{target_detail.raw_output}"
             )
-            iteration_logs.append({
-                "iteration": iteration, "outcome": "logic_incorrect",
-                "nudge_used": nudge_used, "nudge_succeeded": nudge_succeeded,
-            })
+            iteration_logs.append({"iteration": iteration, "outcome": "logic_incorrect"})
             print(f"\n!! ITERATION {iteration} RESULT: FAIL (logic_incorrect)")
             workspace.revert_to_baseline(repo_path)
             continue

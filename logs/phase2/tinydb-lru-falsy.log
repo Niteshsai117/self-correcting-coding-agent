@@ -7,7 +7,7 @@ BUG: tinydb-lru-falsy  (max_iterations=4)
 [setup] creating venv + installing deps
 
 --- BASELINE (before any agent action): running full suite ---
-passed=203 failed=1 errored=0 duration=0.64s
+passed=203 failed=1 errored=0 duration=0.91s
 Confirmed target test is failing: tests/test_utils.py::test_lru_cache_falsy_values_bug
 
 ######################################################################
@@ -26,7 +26,7 @@ exact original code
 exact new code
 <<<END>>>
 
-The SEARCH block must match the source file's text exactly (including whitespace/indentation), since it will be applied via exact string replacement. Keep the change minimal and scoped to the bug described. Do not include line numbers or explanations inside the blocks.
+The SEARCH block's code content must match the source file exactly, line for line - indentation is normalized automatically before matching, so don't worry about getting whitespace exactly right, but the actual code on each line must match. Keep the change minimal and scoped to the bug described. Do not include line numbers or explanations inside the blocks.
 
 --- BUG REPORT ---
 LRUCache.set() incorrectly treats falsy cached values (0, '', False) as if the key doesn't exist yet, because it checks `if self.cache.get(key):` instead of checking key membership. This means updating an existing key whose current value is falsy skips moving that key to the end of the LRU order, corrupting eviction order: a key that was actually just accessed can get evicted as if it were the least-recently-used entry.
@@ -302,7 +302,7 @@ index e1f01fb..7b0514a 100644
 
 
 --- AFTER FIX (iteration 1): full suite ---
-passed=204 failed=0 errored=0 duration=0.34s
+passed=204 failed=0 errored=0 duration=0.35s
 Target test passing: True
 Regressions vs baseline: none
 
