@@ -10,7 +10,11 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 
-_LINE_RE = re.compile(r"^(?P<nodeid>\S+)\s+(?P<status>PASSED|FAILED|ERROR)\b")
+# nodeid uses `.+` (not `\S+`): pytest parametrize IDs can contain literal spaces
+# (e.g. humanize's naturalsize[test_args0-300 Bytes]) - `\S+` stops at the first
+# such space and silently fails to match the rest of the line. Greedy `.+` backtracks
+# to the rightmost PASSED/FAILED/ERROR on the line, which is always the actual status.
+_LINE_RE = re.compile(r"^(?P<nodeid>.+)\s+(?P<status>PASSED|FAILED|ERROR)\b")
 
 
 @dataclass

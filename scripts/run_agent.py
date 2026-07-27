@@ -92,9 +92,15 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
         print(model_text)
 
         blocks = parse_edit_blocks(model_text)
-        signature = tuple((b.file, b.old, b.new) for b in blocks)
+        if blocks:
+            signature = tuple((b.file, b.old, b.new) for b in blocks)
+        else:
+            # No parseable block: fingerprint the raw response instead, so a model
+            # repeating the identical malformed text (e.g. same wrong delimiter
+            # syntax) is caught too, not just repeats of successfully-parsed blocks.
+            signature = ("__unparsed__", model_text.strip())
 
-        if blocks and signature == last_initial_signature:
+        if signature == last_initial_signature:
             print("\n!! NO PROGRESS: identical proposal to the previous iteration. Stopping.")
             final_outcome = "no_progress"
             iteration_logs.append({"iteration": iteration, "outcome": "no_progress"})
