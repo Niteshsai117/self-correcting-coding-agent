@@ -1,0 +1,321 @@
+
+======================================================================
+BUG: tinydb-lru-falsy  (max_iterations=4)
+======================================================================
+[setup] cloning /Users/user/Projects/scab-workspace/candidates/tinydb -> /Users/user/Projects/scab-workspace/bugs/tinydb-lru-falsy
+[setup] applying target test from dcf0a01 (tests/test_utils.py)
+[setup] creating venv + installing deps
+
+--- BASELINE (before any agent action): running full suite ---
+passed=203 failed=1 errored=0 duration=0.98s
+Confirmed target test is failing: tests/test_utils.py::test_lru_cache_falsy_values_bug
+
+######################################################################
+# ITERATION 1/4
+######################################################################
+
+--- PROMPT (iteration 1) ---
+You are a coding agent fixing a bug. You will be shown a bug report, a failing test's traceback, and the relevant source file.
+
+Propose a fix as one or more search/replace blocks in this exact format:
+
+<<<FILE: path/to/file.py>>>
+<<<SEARCH>>>
+exact original code
+<<<REPLACE>>>
+exact new code
+<<<END>>>
+
+The SEARCH block's code content must match the source file exactly, line for line - indentation is normalized automatically before matching, so don't worry about getting whitespace exactly right, but the actual code on each line must match. Keep the change minimal and scoped to the bug described. The source file below is shown with line numbers for your reference only - do not include line numbers or explanations inside the SEARCH/REPLACE blocks themselves, only the actual code content.
+
+Before writing the SEARCH/REPLACE block(s), first trace (2-4 sentences, plain text) how the variable(s) central to the bug are used and transformed by the surrounding code - including statements that appear BEFORE or AFTER the section that looks most directly related to the failing test, not just the nearest line. Bugs are sometimes caused by an interaction between separate statements elsewhere in the same function, not a single isolated line - for example, a variable's value may be substituted, normalized, or reassigned by a DIFFERENT statement later in the function, which changes what the correct fix at the failing line actually is. Write this trace before the edit block(s), then give the fix.
+
+--- BUG REPORT ---
+LRUCache.set() incorrectly treats falsy cached values (0, '', False) as if the key doesn't exist yet, because it checks `if self.cache.get(key):` instead of checking key membership. This means updating an existing key whose current value is falsy skips moving that key to the end of the LRU order, corrupting eviction order: a key that was actually just accessed can get evicted as if it were the least-recently-used entry.
+
+--- FAILING TEST ---
+tests/test_utils.py::test_lru_cache_falsy_values_bug
+
+--- TRACEBACK ---
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/user/Projects/scab-workspace/bugs/tinydb-lru-falsy/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/user/Projects/scab-workspace/bugs/tinydb-lru-falsy
+configfile: pytest.ini
+plugins: socket-0.8.0, cov-7.1.0
+collecting ... collected 1 item
+
+tests/test_utils.py::test_lru_cache_falsy_values_bug FAILED              [100%]
+
+=================================== FAILURES ===================================
+_______________________ test_lru_cache_falsy_values_bug ________________________
+
+    def test_lru_cache_falsy_values_bug():
+        """
+        Test for GitHub issue #596: LRU cache should handle falsy values correctly.
+    
+        Bug: `if self.cache.get(key):` treated falsy values as non-existent keys,
+        breaking LRU ordering when updating existing keys with falsy values.
+        """
+        cache = LRUCache(capacity=3)
+    
+        # Set up cache with falsy value
+        cache["a"] = 0      # Falsy value
+        cache["b"] = 1
+        cache["c"] = 2
+    
+        assert cache.lru == ["a", "b", "c"]
+    
+        # Update existing key with falsy value - should move to end
+        cache.set("a", 3)
+>       assert cache.lru == ["b", "c", "a"]
+E       AssertionError: assert ['a', 'b', 'c'] == ['b', 'c', 'a']
+E         
+E         At index 0 diff: 'a' != 'b'
+E         
+E         Full diff:
+E           [
+E         +     'a',
+E               'b',
+E               'c',
+E         -     'a',
+E           ]
+
+tests/test_utils.py:117: AssertionError
+================================ tests coverage ================================
+_______________ coverage: platform darwin, python 3.14.6-final-0 _______________
+
+Name                    Stmts   Miss Branch BrPart  Cover
+---------------------------------------------------------
+tinydb/__init__.py          5      0      0      0   100%
+tinydb/database.py         53      0     10      0   100%
+tinydb/middlewares.py      33      0      6      0   100%
+tinydb/mypy_plugin.py      25     25      2      0     0%
+tinydb/operations.py       24      0      0      0   100%
+tinydb/queries.py         124      2     28      5    95%
+tinydb/storages.py         57      0      8      0   100%
+tinydb/table.py           216      1     84      0    99%
+tinydb/utils.py            73      1     16      1    98%
+tinydb/version.py           1      0      0      0   100%
+---------------------------------------------------------
+TOTAL                     611     29    154      6    95%
+=========================== short test summary info ============================
+FAILED tests/test_utils.py::test_lru_cache_falsy_values_bug - AssertionError: assert ['a', 'b', 'c'] == ['b', 'c', 'a']
+  
+  At index 0 diff: 'a' != 'b'
+  
+  Full diff:
+    [
+  +     'a',
+        'b',
+        'c',
+  -     'a',
+    ]
+============================== 1 failed in 0.05s ===============================
+
+
+--- SOURCE FILE (line numbers for reference only): tinydb/utils.py ---
+  1 | """
+  2 | Utility functions.
+  3 | """
+  4 | 
+  5 | from collections import OrderedDict, abc
+  6 | from typing import List, Iterator, TypeVar, Generic, Union, Optional, Type, \
+  7 |     TYPE_CHECKING
+  8 | 
+  9 | K = TypeVar('K')
+ 10 | V = TypeVar('V')
+ 11 | D = TypeVar('D')
+ 12 | T = TypeVar('T')
+ 13 | 
+ 14 | __all__ = ('LRUCache', 'freeze', 'with_typehint')
+ 15 | 
+ 16 | 
+ 17 | def with_typehint(baseclass: Type[T]):
+ 18 |     """
+ 19 |     Add type hints from a specified class to a base class:
+ 20 | 
+ 21 |     >>> class Foo(with_typehint(Bar)):
+ 22 |     ...     pass
+ 23 | 
+ 24 |     This would add type hints from class ``Bar`` to class ``Foo``.
+ 25 | 
+ 26 |     Note that while PyCharm and Pyright (for VS Code) understand this pattern,
+ 27 |     MyPy does not. For that reason TinyDB has a MyPy plugin in
+ 28 |     ``mypy_plugin.py`` that adds support for this pattern.
+ 29 |     """
+ 30 |     if TYPE_CHECKING:
+ 31 |         # In the case of type checking: pretend that the target class inherits
+ 32 |         # from the specified base class
+ 33 |         return baseclass
+ 34 | 
+ 35 |     # Otherwise: just inherit from `object` like a regular Python class
+ 36 |     return object
+ 37 | 
+ 38 | 
+ 39 | class LRUCache(abc.MutableMapping, Generic[K, V]):
+ 40 |     """
+ 41 |     A least-recently used (LRU) cache with a fixed cache size.
+ 42 | 
+ 43 |     This class acts as a dictionary but has a limited size. If the number of
+ 44 |     entries in the cache exceeds the cache size, the least-recently accessed
+ 45 |     entry will be discarded.
+ 46 | 
+ 47 |     This is implemented using an ``OrderedDict``. On every access the accessed
+ 48 |     entry is moved to the front by re-inserting it into the ``OrderedDict``.
+ 49 |     When adding an entry and the cache size is exceeded, the last entry will
+ 50 |     be discarded.
+ 51 |     """
+ 52 | 
+ 53 |     def __init__(self, capacity=None) -> None:
+ 54 |         self.capacity = capacity
+ 55 |         self.cache: OrderedDict[K, V] = OrderedDict()
+ 56 | 
+ 57 |     @property
+ 58 |     def lru(self) -> List[K]:
+ 59 |         return list(self.cache.keys())
+ 60 | 
+ 61 |     @property
+ 62 |     def length(self) -> int:
+ 63 |         return len(self.cache)
+ 64 | 
+ 65 |     def clear(self) -> None:
+ 66 |         self.cache.clear()
+ 67 | 
+ 68 |     def __len__(self) -> int:
+ 69 |         return self.length
+ 70 | 
+ 71 |     def __contains__(self, key: object) -> bool:
+ 72 |         return key in self.cache
+ 73 | 
+ 74 |     def __setitem__(self, key: K, value: V) -> None:
+ 75 |         self.set(key, value)
+ 76 | 
+ 77 |     def __delitem__(self, key: K) -> None:
+ 78 |         del self.cache[key]
+ 79 | 
+ 80 |     def __getitem__(self, key) -> V:
+ 81 |         value = self.get(key)
+ 82 |         if value is None:
+ 83 |             raise KeyError(key)
+ 84 | 
+ 85 |         return value
+ 86 | 
+ 87 |     def __iter__(self) -> Iterator[K]:
+ 88 |         return iter(self.cache)
+ 89 | 
+ 90 |     def get(self, key: K, default: Optional[D] = None) -> Optional[Union[V, D]]:
+ 91 |         value = self.cache.get(key)
+ 92 | 
+ 93 |         if value is not None:
+ 94 |             self.cache.move_to_end(key, last=True)
+ 95 | 
+ 96 |             return value
+ 97 | 
+ 98 |         return default
+ 99 | 
+100 |     def set(self, key: K, value: V):
+101 |         if self.cache.get(key):
+102 |             self.cache[key] = value
+103 |             self.cache.move_to_end(key, last=True)
+104 |         else:
+105 |             self.cache[key] = value
+106 | 
+107 |             # Check, if the cache is full and we have to remove old items
+108 |             # If the queue is of unlimited size, self.capacity is NaN and
+109 |             # x > NaN is always False in Python and the cache won't be cleared.
+110 |             if self.capacity is not None and self.length > self.capacity:
+111 |                 self.cache.popitem(last=False)
+112 | 
+113 | 
+114 | class FrozenDict(dict):
+115 |     """
+116 |     An immutable dictionary.
+117 | 
+118 |     This is used to generate stable hashes for queries that contain dicts.
+119 |     Usually, Python dicts are not hashable because they are mutable. This
+120 |     class removes the mutability and implements the ``__hash__`` method.
+121 |     """
+122 | 
+123 |     def __hash__(self):
+124 |         # Calculate the has by hashing a tuple of all dict items
+125 |         return hash(tuple(sorted(self.items())))
+126 | 
+127 |     def _immutable(self, *args, **kws):
+128 |         raise TypeError('object is immutable')
+129 | 
+130 |     # Disable write access to the dict
+131 |     __setitem__ = _immutable
+132 |     __delitem__ = _immutable
+133 |     clear = _immutable
+134 |     setdefault = _immutable  # type: ignore
+135 |     popitem = _immutable
+136 | 
+137 |     def update(self, e=None, **f):
+138 |         raise TypeError('object is immutable')
+139 | 
+140 |     def pop(self, k, d=None):
+141 |         raise TypeError('object is immutable')
+142 | 
+143 | 
+144 | def freeze(obj):
+145 |     """
+146 |     Freeze an object by making it immutable and thus hashable.
+147 |     """
+148 |     if isinstance(obj, dict):
+149 |         # Transform dicts into ``FrozenDict``s
+150 |         return FrozenDict((k, freeze(v)) for k, v in obj.items())
+151 |     elif isinstance(obj, list):
+152 |         # Transform lists into tuples
+153 |         return tuple(freeze(el) for el in obj)
+154 |     elif isinstance(obj, set):
+155 |         # Transform sets into ``frozenset``s
+156 |         return frozenset(obj)
+157 |     else:
+158 |         # Don't handle all other objects
+159 |         return obj
+160 | 
+--- END SOURCE FILE ---
+
+Trace the relevant data flow, then propose the fix, using the search/replace block format shown above.
+
+--- MODEL RESPONSE (iteration 1) ---
+The bug in `LRUCache.set()` is that it incorrectly treats falsy cached values (like 0, '', False) as if the key doesn't exist yet. This happens because it checks `if self.cache.get(key):` instead of checking whether the key exists using `key in self.cache`.
+
+To fix this, we need to change the condition from `if self.cache.get(key):` to `if key in self.cache:`.
+
+Here is the search and replace block:
+
+<<<FILE: tinydb/utils.py>>>
+<<<SEARCH>>>
+if self.cache.get(key):
+<<<REPLACE>>>
+if key in self.cache:
+<<<END>>>
+
+--- DIFF (iteration 1) ---
+diff --git a/tinydb/utils.py b/tinydb/utils.py
+index e1f01fb..7b0514a 100644
+--- a/tinydb/utils.py
++++ b/tinydb/utils.py
+@@ -98,7 +98,7 @@ class LRUCache(abc.MutableMapping, Generic[K, V]):
+         return default
+ 
+     def set(self, key: K, value: V):
+-        if self.cache.get(key):
++        if key in self.cache:
+             self.cache[key] = value
+             self.cache.move_to_end(key, last=True)
+         else:
+
+
+--- AFTER FIX (iteration 1): full suite ---
+passed=204 failed=0 errored=0 duration=0.38s
+Target test passing: True
+Regressions vs baseline: none
+
+>>> ITERATION 1 RESULT: SUCCESS
+
+======================================================================
+FINAL: tinydb-lru-falsy -> success in 1 iteration(s)
+======================================================================

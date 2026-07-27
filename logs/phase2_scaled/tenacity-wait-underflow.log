@@ -1,0 +1,441 @@
+
+======================================================================
+BUG: tenacity-wait-underflow  (max_iterations=4)
+======================================================================
+[setup] cloning /Users/user/Projects/scab-workspace/candidates/tenacity -> /Users/user/Projects/scab-workspace/bugs/tenacity-wait-underflow
+[setup] applying target test from c650fb4 (tests/test_tenacity.py)
+[setup] creating venv + installing deps
+
+--- BASELINE (before any agent action): running full suite ---
+passed=170 failed=1 errored=0 duration=2.38s
+Confirmed target test is failing: tests/test_tenacity.py::TestWaitConditions::test_exponential_caps_when_max_multiplier_ratio_underflows
+
+######################################################################
+# ITERATION 1/4
+######################################################################
+
+--- PROMPT (iteration 1) ---
+You are a coding agent fixing a bug. You will be shown a bug report, a failing test's traceback, and the relevant source file.
+
+Propose a fix as one or more search/replace blocks in this exact format:
+
+<<<FILE: path/to/file.py>>>
+<<<SEARCH>>>
+exact original code
+<<<REPLACE>>>
+exact new code
+<<<END>>>
+
+The SEARCH block's code content must match the source file exactly, line for line - indentation is normalized automatically before matching, so don't worry about getting whitespace exactly right, but the actual code on each line must match. Keep the change minimal and scoped to the bug described. The source file below is shown with line numbers for your reference only - do not include line numbers or explanations inside the SEARCH/REPLACE blocks themselves, only the actual code content.
+
+Before writing the SEARCH/REPLACE block(s), first trace (2-4 sentences, plain text) how the variable(s) central to the bug are used and transformed by the surrounding code - including statements that appear BEFORE or AFTER the section that looks most directly related to the failing test, not just the nearest line. Bugs are sometimes caused by an interaction between separate statements elsewhere in the same function, not a single isolated line - for example, a variable's value may be substituted, normalized, or reassigned by a DIFFERENT statement later in the function, which changes what the correct fix at the failing line actually is. Write this trace before the edit block(s), then give the fix.
+
+--- BUG REPORT ---
+wait_exponential's cap check computes `self.max / self.multiplier` before taking its log to decide whether the wait time has exceeded `max`. With extreme values (e.g. a very large multiplier and a very small max), this division underflows to 0.0 in floating point, and the log of 0 raises ValueError instead of the wait time being correctly capped at `max`.
+
+--- FAILING TEST ---
+tests/test_tenacity.py::TestWaitConditions::test_exponential_caps_when_max_multiplier_ratio_underflows
+
+--- TRACEBACK ---
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/user/Projects/scab-workspace/bugs/tenacity-wait-underflow/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/user/Projects/scab-workspace/bugs/tenacity-wait-underflow
+configfile: pyproject.toml
+plugins: socket-0.8.0, typeguard-4.5.2
+collecting ... collected 1 item
+
+tests/test_tenacity.py::TestWaitConditions::test_exponential_caps_when_max_multiplier_ratio_underflows FAILED [100%]
+
+=================================== FAILURES ===================================
+_ TestWaitConditions.test_exponential_caps_when_max_multiplier_ratio_underflows _
+
+self = <tests.test_tenacity.TestWaitConditions testMethod=test_exponential_caps_when_max_multiplier_ratio_underflows>
+
+    def test_exponential_caps_when_max_multiplier_ratio_underflows(self) -> None:
+        r = Retrying(wait=tenacity.wait_exponential(multiplier=1e300, max=1e-100))
+>       self.assertEqual(r.wait(make_retry_state(1, 0)), 1e-100)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_tenacity.py:372: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tenacity.wait.wait_exponential object at 0x108d7e3c0>
+retry_state = <RetryCallState 4443333904: attempt #1; slept for 0.0; last result: returned None>
+
+    def __call__(self, retry_state: "RetryCallState") -> float:
+        exponent = retry_state.attempt_number - 1
+        if (
+            self.multiplier > 0
+            and self.max > 0
+            and self.exp_base > 1
+            and math.isfinite(self.max)
+>           and exponent > math.log(self.max / self.multiplier, self.exp_base)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ):
+E       ValueError: expected a positive input, got 0.0
+
+tenacity/wait.py:211: ValueError
+=========================== short test summary info ============================
+FAILED tests/test_tenacity.py::TestWaitConditions::test_exponential_caps_when_max_multiplier_ratio_underflows
+============================== 1 failed in 0.03s ===============================
+
+
+--- SOURCE FILE (line numbers for reference only): tenacity/wait.py ---
+  1 | # Copyright 2016–2021 Julien Danjou
+  2 | # Copyright 2016 Joshua Harlow
+  3 | # Copyright 2013-2014 Ray Holder
+  4 | #
+  5 | # Licensed under the Apache License, Version 2.0 (the "License");
+  6 | # you may not use this file except in compliance with the License.
+  7 | # You may obtain a copy of the License at
+  8 | #
+  9 | # http://www.apache.org/licenses/LICENSE-2.0
+ 10 | #
+ 11 | # Unless required by applicable law or agreed to in writing, software
+ 12 | # distributed under the License is distributed on an "AS IS" BASIS,
+ 13 | # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ 14 | # See the License for the specific language governing permissions and
+ 15 | # limitations under the License.
+ 16 | 
+ 17 | import abc
+ 18 | import math
+ 19 | import random
+ 20 | import typing
+ 21 | import warnings
+ 22 | 
+ 23 | from tenacity import _utils
+ 24 | 
+ 25 | if typing.TYPE_CHECKING:
+ 26 |     from tenacity import RetryCallState
+ 27 | 
+ 28 | 
+ 29 | class wait_base(abc.ABC):
+ 30 |     """Abstract base class for wait strategies."""
+ 31 | 
+ 32 |     @abc.abstractmethod
+ 33 |     def __call__(self, retry_state: "RetryCallState") -> float:
+ 34 |         pass
+ 35 | 
+ 36 |     def __add__(self, other: "wait_base") -> "wait_combine":
+ 37 |         return wait_combine(self, other)
+ 38 | 
+ 39 |     def __radd__(self, other: "wait_base") -> "wait_combine | wait_base":
+ 40 |         # make it possible to use multiple waits with the built-in sum function
+ 41 |         if other == 0:  # type: ignore[comparison-overlap]
+ 42 |             return self
+ 43 |         return self.__add__(other)
+ 44 | 
+ 45 | 
+ 46 | WaitBaseT = wait_base | typing.Callable[["RetryCallState"], float | int]
+ 47 | 
+ 48 | 
+ 49 | class wait_fixed(wait_base):
+ 50 |     """Wait strategy that waits a fixed amount of time between each retry."""
+ 51 | 
+ 52 |     def __init__(self, wait: _utils.time_unit_type) -> None:
+ 53 |         self.wait_fixed = _utils.to_seconds(wait)
+ 54 | 
+ 55 |     def __call__(self, retry_state: "RetryCallState") -> float:
+ 56 |         return self.wait_fixed
+ 57 | 
+ 58 | 
+ 59 | class wait_none(wait_fixed):
+ 60 |     """Wait strategy that doesn't wait at all before retrying."""
+ 61 | 
+ 62 |     def __init__(self) -> None:
+ 63 |         super().__init__(0)
+ 64 | 
+ 65 | 
+ 66 | class wait_random(wait_base):
+ 67 |     """Wait strategy that waits a random amount of time between min/max."""
+ 68 | 
+ 69 |     def __init__(
+ 70 |         self, min: _utils.time_unit_type = 0, max: _utils.time_unit_type = 1
+ 71 |     ) -> None:
+ 72 |         self.wait_random_min = _utils.to_seconds(min)
+ 73 |         self.wait_random_max = _utils.to_seconds(max)
+ 74 | 
+ 75 |     def __call__(self, retry_state: "RetryCallState") -> float:
+ 76 |         return self.wait_random_min + (
+ 77 |             random.random() * (self.wait_random_max - self.wait_random_min)
+ 78 |         )
+ 79 | 
+ 80 | 
+ 81 | class wait_combine(wait_base):
+ 82 |     """Combine several waiting strategies."""
+ 83 | 
+ 84 |     def __init__(self, *strategies: wait_base) -> None:
+ 85 |         self.wait_funcs = strategies
+ 86 | 
+ 87 |     def __call__(self, retry_state: "RetryCallState") -> float:
+ 88 |         return sum(x(retry_state=retry_state) for x in self.wait_funcs)
+ 89 | 
+ 90 | 
+ 91 | class wait_chain(wait_base):
+ 92 |     """Chain two or more waiting strategies.
+ 93 | 
+ 94 |     If all strategies are exhausted, the very last strategy is used
+ 95 |     thereafter.
+ 96 | 
+ 97 |     For example::
+ 98 | 
+ 99 |         @retry(wait=wait_chain(*[wait_fixed(1) for i in range(3)] +
+100 |                                [wait_fixed(2) for j in range(5)] +
+101 |                                [wait_fixed(5) for k in range(4)]))
+102 |         def wait_chained():
+103 |             print("Wait 1s for 3 attempts, 2s for 5 attempts and 5s "
+104 |                   "thereafter.")
+105 |     """
+106 | 
+107 |     def __init__(self, *strategies: wait_base) -> None:
+108 |         if not strategies:
+109 |             raise ValueError("wait_chain() requires at least one strategy")
+110 |         self.strategies = strategies
+111 | 
+112 |     def __call__(self, retry_state: "RetryCallState") -> float:
+113 |         wait_func_no = min(max(retry_state.attempt_number, 1), len(self.strategies))
+114 |         wait_func = self.strategies[wait_func_no - 1]
+115 |         return wait_func(retry_state=retry_state)
+116 | 
+117 | 
+118 | class wait_exception(wait_base):
+119 |     """Wait strategy that waits the amount of time returned by the predicate.
+120 | 
+121 |     The predicate is passed the exception object. Based on the exception, the
+122 |     user can decide how much time to wait before retrying.
+123 | 
+124 |     For example::
+125 | 
+126 |         def http_error(exception: BaseException) -> float:
+127 |             if (
+128 |                 isinstance(exception, requests.HTTPError)
+129 |                 and exception.response.status_code == requests.codes.too_many_requests
+130 |             ):
+131 |                 return float(exception.response.headers.get("Retry-After", "1"))
+132 |             return 60.0
+133 | 
+134 | 
+135 |         @retry(
+136 |             stop=stop_after_attempt(3),
+137 |             wait=wait_exception(http_error),
+138 |         )
+139 |         def http_get_request(url: str) -> None:
+140 |             response = requests.get(url)
+141 |             response.raise_for_status()
+142 |     """
+143 | 
+144 |     def __init__(self, predicate: typing.Callable[[BaseException], float]) -> None:
+145 |         self.predicate = predicate
+146 | 
+147 |     def __call__(self, retry_state: "RetryCallState") -> float:
+148 |         if retry_state.outcome is None:
+149 |             raise RuntimeError("__call__() called before outcome was set")
+150 | 
+151 |         exception = retry_state.outcome.exception()
+152 |         if exception is None:
+153 |             raise RuntimeError("outcome failed but the exception is None")
+154 |         return self.predicate(exception)
+155 | 
+156 | 
+157 | class wait_incrementing(wait_base):
+158 |     """Wait an incremental amount of time after each attempt.
+159 | 
+160 |     Starting at a starting value and incrementing by a value for each attempt
+161 |     (and restricting the upper limit to some maximum value).
+162 |     """
+163 | 
+164 |     def __init__(
+165 |         self,
+166 |         start: _utils.time_unit_type = 0,
+167 |         increment: _utils.time_unit_type = 100,
+168 |         max: _utils.time_unit_type = _utils.MAX_WAIT,
+169 |     ) -> None:
+170 |         self.start = _utils.to_seconds(start)
+171 |         self.increment = _utils.to_seconds(increment)
+172 |         self.max = _utils.to_seconds(max)
+173 | 
+174 |     def __call__(self, retry_state: "RetryCallState") -> float:
+175 |         result = self.start + (self.increment * (retry_state.attempt_number - 1))
+176 |         return max(0, min(result, self.max))
+177 | 
+178 | 
+179 | class wait_exponential(wait_base):
+180 |     """Wait strategy that applies exponential backoff.
+181 | 
+182 |     It allows for a customized multiplier and an ability to restrict the
+183 |     upper and lower limits to some maximum and minimum value.
+184 | 
+185 |     The intervals are fixed (i.e. there is no jitter), so this strategy is
+186 |     suitable for balancing retries against latency when a required resource is
+187 |     unavailable for an unknown duration, but *not* suitable for resolving
+188 |     contention between multiple processes for a shared resource. Use
+189 |     wait_random_exponential for the latter case.
+190 |     """
+191 | 
+192 |     def __init__(
+193 |         self,
+194 |         multiplier: float = 1,
+195 |         max: _utils.time_unit_type = _utils.MAX_WAIT,
+196 |         exp_base: float = 2,
+197 |         min: _utils.time_unit_type = 0,
+198 |     ) -> None:
+199 |         self.multiplier = multiplier
+200 |         self.min = _utils.to_seconds(min)
+201 |         self.max = _utils.to_seconds(max)
+202 |         self.exp_base = exp_base
+203 | 
+204 |     def __call__(self, retry_state: "RetryCallState") -> float:
+205 |         exponent = retry_state.attempt_number - 1
+206 |         if (
+207 |             self.multiplier > 0
+208 |             and self.max > 0
+209 |             and self.exp_base > 1
+210 |             and math.isfinite(self.max)
+211 |             and exponent > math.log(self.max / self.multiplier, self.exp_base)
+212 |         ):
+213 |             return max(max(0, self.min), self.max)
+214 |         try:
+215 |             exp = self.exp_base**exponent
+216 |             result = self.multiplier * exp
+217 |         except OverflowError:
+218 |             return self.max
+219 |         return max(max(0, self.min), min(result, self.max))
+220 | 
+221 | 
+222 | class wait_random_exponential(wait_exponential):
+223 |     """Random wait with exponentially widening window.
+224 | 
+225 |     An exponential backoff strategy used to mediate contention between multiple
+226 |     uncoordinated processes for a shared resource in distributed systems. This
+227 |     is the sense in which "exponential backoff" is meant in e.g. Ethernet
+228 |     networking, and corresponds to the "Full Jitter" algorithm described in
+229 |     this blog post:
+230 | 
+231 |     https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+232 | 
+233 |     Each retry occurs at a random time in a geometrically expanding interval.
+234 |     It allows for a custom multiplier and an ability to restrict the upper
+235 |     limit of the random interval to some maximum value.
+236 | 
+237 |     Example::
+238 | 
+239 |         wait_random_exponential(multiplier=0.5,  # initial window 0.5s
+240 |                                 max=60)          # max 60s timeout
+241 | 
+242 |     When waiting for an unavailable resource to become available again, as
+243 |     opposed to trying to resolve contention for a shared resource, the
+244 |     wait_exponential strategy (which uses a fixed interval) may be preferable.
+245 | 
+246 |     """
+247 | 
+248 |     def __call__(self, retry_state: "RetryCallState") -> float:
+249 |         high = super().__call__(retry_state=retry_state)
+250 |         return random.uniform(self.min, high)
+251 | 
+252 | 
+253 | class wait_exponential_jitter(wait_base):
+254 |     """Wait strategy that applies exponential backoff and jitter.
+255 | 
+256 |     It allows for a customized multiplier, maximum wait, jitter and minimum.
+257 | 
+258 |     This implements the strategy described here:
+259 |     https://cloud.google.com/storage/docs/retry-strategy
+260 | 
+261 |     The wait time is max(min, min(multiplier * 2**n + random.uniform(0, jitter), maximum))
+262 |     where n is the retry count.
+263 |     """
+264 | 
+265 |     def __init__(
+266 |         self,
+267 |         initial: float = 1,
+268 |         max: _utils.time_unit_type = _utils.MAX_WAIT,
+269 |         exp_base: float = 2,
+270 |         jitter: _utils.time_unit_type = 1,
+271 |         min: _utils.time_unit_type = 0,
+272 |         multiplier: float = 1,
+273 |     ) -> None:
+274 |         if initial != 1 and multiplier != 1:
+275 |             raise ValueError(
+276 |                 "Cannot specify both 'initial' and 'multiplier' — use 'multiplier' only"
+277 |             )
+278 | 
+279 |         if initial != 1:
+280 |             warnings.warn(
+281 |                 "The 'initial' parameter is deprecated, use 'multiplier' instead",
+282 |                 DeprecationWarning,
+283 |                 stacklevel=2,
+284 |             )
+285 |             multiplier = initial
+286 | 
+287 |         self.multiplier = multiplier
+288 |         self.max = _utils.to_seconds(max)
+289 |         self.exp_base = exp_base
+290 |         self.jitter = _utils.to_seconds(jitter)
+291 |         self.min = _utils.to_seconds(min)
+292 | 
+293 |     def __call__(self, retry_state: "RetryCallState") -> float:
+294 |         jitter = random.uniform(0, self.jitter)
+295 |         try:
+296 |             exp = self.exp_base ** (retry_state.attempt_number - 1)
+297 |             result = self.multiplier * exp + jitter
+298 |         except OverflowError:
+299 |             result = self.max
+300 |         return max(max(0, self.min), min(result, self.max))
+301 | 
+--- END SOURCE FILE ---
+
+Trace the relevant data flow, then propose the fix, using the search/replace block format shown above.
+
+--- MODEL RESPONSE (iteration 1) ---
+The variable `exponent` is calculated as `retry_state.attempt_number - 1`. This value is then used in the condition to check if the wait time has exceeded `max`. The issue arises when `self.max / self.multiplier` underflows to 0.0 due to extreme values of `multiplier` and `max`, causing a `ValueError` when computing the logarithm.
+
+To fix this, we need to ensure that the division does not underflow by checking if `self.max / self.multiplier` is less than or equal to zero before taking its log. If it is, we should set `exponent` to a value that ensures the condition is always true, effectively capping the wait time at `max`.
+
+Here's the fix:
+
+<<<FILE: tenacity/wait.py>>>
+<<<SEARCH>>>
+if (
+    self.multiplier > 0
+    and self.max > 0
+    and self.exp_base > 1
+    and math.isfinite(self.max)
+    and exponent > math.log(self.max / self.multiplier, self.exp_base)
+):
+<<<REPLACE>>>
+if (
+    self.multiplier > 0
+    and self.max > 0
+    and self.exp_base > 1
+    and math.isfinite(self.max)
+    and (self.max / self.multiplier) > 0
+    and exponent > math.log(self.max / self.multiplier, self.exp_base)
+):
+<<<END>>>
+
+--- DIFF (iteration 1) ---
+diff --git a/tenacity/wait.py b/tenacity/wait.py
+index a662eef..6fe7c15 100644
+--- a/tenacity/wait.py
++++ b/tenacity/wait.py
+@@ -208,6 +208,7 @@ class wait_exponential(wait_base):
+             and self.max > 0
+             and self.exp_base > 1
+             and math.isfinite(self.max)
++            and (self.max / self.multiplier) > 0
+             and exponent > math.log(self.max / self.multiplier, self.exp_base)
+         ):
+             return max(max(0, self.min), self.max)
+
+
+--- AFTER FIX (iteration 1): full suite ---
+passed=171 failed=0 errored=0 duration=2.08s
+Target test passing: True
+Regressions vs baseline: none
+
+>>> ITERATION 1 RESULT: SUCCESS
+
+======================================================================
+FINAL: tenacity-wait-underflow -> success in 1 iteration(s)
+======================================================================

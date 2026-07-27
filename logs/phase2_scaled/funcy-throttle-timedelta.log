@@ -1,0 +1,405 @@
+
+======================================================================
+BUG: funcy-throttle-timedelta  (max_iterations=4)
+======================================================================
+[setup] cloning /Users/user/Projects/scab-workspace/candidates/funcy -> /Users/user/Projects/scab-workspace/bugs/funcy-throttle-timedelta
+[setup] applying target test from 6c11198 (tests/test_flow.py)
+[setup] creating venv + installing deps
+
+--- BASELINE (before any agent action): running full suite ---
+passed=200 failed=1 errored=0 duration=0.30s
+Confirmed target test is failing: tests/test_flow.py::test_throttle[timedelta]
+
+######################################################################
+# ITERATION 1/4
+######################################################################
+
+--- PROMPT (iteration 1) ---
+You are a coding agent fixing a bug. You will be shown a bug report, a failing test's traceback, and the relevant source file.
+
+Propose a fix as one or more search/replace blocks in this exact format:
+
+<<<FILE: path/to/file.py>>>
+<<<SEARCH>>>
+exact original code
+<<<REPLACE>>>
+exact new code
+<<<END>>>
+
+The SEARCH block's code content must match the source file exactly, line for line - indentation is normalized automatically before matching, so don't worry about getting whitespace exactly right, but the actual code on each line must match. Keep the change minimal and scoped to the bug described. The source file below is shown with line numbers for your reference only - do not include line numbers or explanations inside the SEARCH/REPLACE blocks themselves, only the actual code content.
+
+Before writing the SEARCH/REPLACE block(s), first trace (2-4 sentences, plain text) how the variable(s) central to the bug are used and transformed by the surrounding code - including statements that appear BEFORE or AFTER the section that looks most directly related to the failing test, not just the nearest line. Bugs are sometimes caused by an interaction between separate statements elsewhere in the same function, not a single isolated line - for example, a variable's value may be substituted, normalized, or reassigned by a DIFFERENT statement later in the function, which changes what the correct fix at the failing line actually is. Write this trace before the edit block(s), then give the fix.
+
+--- BUG REPORT ---
+The @throttle() decorator crashes when given a datetime.timedelta as the period argument, instead of using it to compute the throttle period in seconds. Calling code that passes a timedelta (as opposed to a plain number of seconds) fails immediately when the decorated function is defined, before it's ever called.
+
+--- FAILING TEST ---
+tests/test_flow.py::test_throttle[timedelta]
+
+--- TRACEBACK ---
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/user/Projects/scab-workspace/bugs/funcy-throttle-timedelta/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/user/Projects/scab-workspace/bugs/funcy-throttle-timedelta
+plugins: socket-0.8.0
+collecting ... collected 1 item
+
+tests/test_flow.py::test_throttle[timedelta] FAILED                      [100%]
+
+=================================== FAILURES ===================================
+___________________________ test_throttle[timedelta] ___________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10a8e9350>
+typ = <function <lambda> at 0x10a8fe980>
+
+    @pytest.mark.parametrize('typ',
+        [pytest.param(int, id='int'), pytest.param(lambda s: timedelta(seconds=s), id='timedelta')])
+    def test_throttle(monkeypatch, typ):
+        timestamps = iter([0, 0.01, 1, 1.000025])
+        monkeypatch.setattr('time.time', lambda: next(timestamps))
+    
+        calls = []
+    
+>       @throttle(typ(1))
+         ^^^^^^^^^^^^^^^^
+
+tests/test_flow.py:164: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+period = datetime.timedelta(seconds=1)
+
+    def throttle(period):
+        """Allows only one run in a period, the rest is skipped"""
+        if isinstance(period, timedelta):
+>           period = timedelta.total_seconds()
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^
+E           TypeError: unbound method timedelta.total_seconds() needs an argument
+
+funcy/flow.py:200: TypeError
+=========================== short test summary info ============================
+FAILED tests/test_flow.py::test_throttle[timedelta] - TypeError: unbound meth...
+============================== 1 failed in 0.02s ===============================
+
+
+--- SOURCE FILE (line numbers for reference only): funcy/flow.py ---
+  1 | from datetime import datetime, timedelta
+  2 | import time
+  3 | import threading
+  4 | 
+  5 | from .compat import map, range, raise_from, Hashable
+  6 | from .decorators import decorator, wraps, get_argnames, arggetter, contextmanager
+  7 | 
+  8 | 
+  9 | __all__ = ['raiser', 'ignore', 'silent', 'suppress', 'nullcontext', 'reraise', 'retry', 'fallback',
+ 10 |            'limit_error_rate', 'ErrorRateExceeded', 'throttle',
+ 11 |            'post_processing', 'collecting', 'joining',
+ 12 |            'once', 'once_per', 'once_per_args',
+ 13 |            'wrap_with']
+ 14 | 
+ 15 | 
+ 16 | ### Error handling utilities
+ 17 | 
+ 18 | def raiser(exception_or_class=Exception, *args, **kwargs):
+ 19 |     """Constructs function that raises the given exception
+ 20 |        with given arguments on any invocation."""
+ 21 |     if isinstance(exception_or_class, str):
+ 22 |         exception_or_class = Exception(exception_or_class)
+ 23 | 
+ 24 |     def _raiser(*a, **kw):
+ 25 |         if args or kwargs:
+ 26 |             raise exception_or_class(*args, **kwargs)
+ 27 |         else:
+ 28 |             raise exception_or_class
+ 29 |     return _raiser
+ 30 | 
+ 31 | 
+ 32 | # Not using @decorator here for speed,
+ 33 | # since @ignore and @silent should be used for very simple and fast functions
+ 34 | def ignore(errors, default=None):
+ 35 |     """Alters function to ignore given errors, returning default instead."""
+ 36 |     errors = _ensure_exceptable(errors)
+ 37 | 
+ 38 |     def decorator(func):
+ 39 |         @wraps(func)
+ 40 |         def wrapper(*args, **kwargs):
+ 41 |             try:
+ 42 |                 return func(*args, **kwargs)
+ 43 |             except errors:
+ 44 |                 return default
+ 45 |         return wrapper
+ 46 |     return decorator
+ 47 | 
+ 48 | def silent(func):
+ 49 |     """Alters function to ignore all exceptions."""
+ 50 |     return ignore(Exception)(func)
+ 51 | 
+ 52 | ### Backport of Python 3.4 suppress
+ 53 | try:
+ 54 |     from contextlib import suppress
+ 55 | except ImportError:
+ 56 |     class suppress(object):
+ 57 |         """Context manager to suppress specified exceptions
+ 58 | 
+ 59 |         After the exception is suppressed, execution proceeds with the next
+ 60 |         statement following the with statement.
+ 61 |         """
+ 62 | 
+ 63 |         def __init__(self, *exceptions):
+ 64 |             self._exceptions = exceptions
+ 65 | 
+ 66 |         def __enter__(self):
+ 67 |             pass
+ 68 | 
+ 69 |         def __exit__(self, exctype, excinst, exctb):
+ 70 |             # Unlike isinstance and issubclass, CPython exception handling
+ 71 |             # currently only looks at the concrete type hierarchy (ignoring
+ 72 |             # the instance and subclass checking hooks). While Guido considers
+ 73 |             # that a bug rather than a feature, it's a fairly hard one to fix
+ 74 |             # due to various internal implementation details. suppress provides
+ 75 |             # the simpler issubclass based semantics, rather than trying to
+ 76 |             # exactly reproduce the limitations of the CPython interpreter.
+ 77 |             #
+ 78 |             # See http://bugs.python.org/issue12029 for more details
+ 79 |             return exctype is not None and issubclass(exctype, self._exceptions)
+ 80 | 
+ 81 | 
+ 82 | ### Backport of Python 3.7 nullcontext
+ 83 | try:
+ 84 |     from contextlib import nullcontext
+ 85 | except ImportError:
+ 86 |     class nullcontext(object):
+ 87 |         """Context manager that does no additional processing.
+ 88 | 
+ 89 |         Used as a stand-in for a normal context manager, when a particular
+ 90 |         block of code is only sometimes used with a normal context manager:
+ 91 | 
+ 92 |         cm = optional_cm if condition else nullcontext()
+ 93 |         with cm:
+ 94 |             # Perform operation, using optional_cm if condition is True
+ 95 |         """
+ 96 | 
+ 97 |         def __init__(self, enter_result=None):
+ 98 |             self.enter_result = enter_result
+ 99 | 
+100 |         def __enter__(self):
+101 |             return self.enter_result
+102 | 
+103 |         def __exit__(self, *excinfo):
+104 |             pass
+105 | 
+106 | 
+107 | @contextmanager
+108 | def reraise(errors, into):
+109 |     """Reraises errors as other exception."""
+110 |     errors = _ensure_exceptable(errors)
+111 |     try:
+112 |         yield
+113 |     except errors as e:
+114 |         if callable(into) and not _is_exception_type(into):
+115 |             into = into(e)
+116 |         raise_from(into, e)
+117 | 
+118 | 
+119 | @decorator
+120 | def retry(call, tries, errors=Exception, timeout=0, filter_errors=None):
+121 |     """Makes decorated function retry up to tries times.
+122 |        Retries only on specified errors.
+123 |        Sleeps timeout or timeout(attempt) seconds between tries."""
+124 |     errors = _ensure_exceptable(errors)
+125 |     for attempt in range(tries):
+126 |         try:
+127 |             return call()
+128 |         except errors as e:
+129 |             if not (filter_errors is None or filter_errors(e)):
+130 |                 raise
+131 | 
+132 |             # Reraise error on last attempt
+133 |             if attempt + 1 == tries:
+134 |                 raise
+135 |             else:
+136 |                 timeout_value = timeout(attempt) if callable(timeout) else timeout
+137 |                 if timeout_value > 0:
+138 |                     time.sleep(timeout_value)
+139 | 
+140 | 
+141 | def fallback(*approaches):
+142 |     """Tries several approaches until one works.
+143 |        Each approach has a form of (callable, expected_errors)."""
+144 |     for approach in approaches:
+145 |         func, catch = (approach, Exception) if callable(approach) else approach
+146 |         catch = _ensure_exceptable(catch)
+147 |         try:
+148 |             return func()
+149 |         except catch:
+150 |             pass
+151 | 
+152 | def _ensure_exceptable(errors):
+153 |     """Ensures that errors are passable to except clause.
+154 |        I.e. should be BaseException subclass or a tuple."""
+155 |     return errors if _is_exception_type(errors) else tuple(errors)
+156 | 
+157 | 
+158 | def _is_exception_type(value):
+159 |     return isinstance(value, type) and issubclass(value, BaseException)
+160 | 
+161 | 
+162 | class ErrorRateExceeded(Exception):
+163 |     pass
+164 | 
+165 | def limit_error_rate(fails, timeout, exception=ErrorRateExceeded):
+166 |     """If function fails to complete fails times in a row,
+167 |        calls to it will be intercepted for timeout with exception raised instead."""
+168 |     if isinstance(timeout, int):
+169 |         timeout = timedelta(seconds=timeout)
+170 | 
+171 |     def decorator(func):
+172 |         func.fails = 0
+173 |         func.blocked = None
+174 | 
+175 |         @wraps(func)
+176 |         def wrapper(*args, **kwargs):
+177 |             if func.blocked:
+178 |                 if datetime.now() - func.blocked < timeout:
+179 |                     raise exception
+180 |                 else:
+181 |                     func.blocked = None
+182 | 
+183 |             try:
+184 |                 result = func(*args, **kwargs)
+185 |             except:  # noqa
+186 |                 func.fails += 1
+187 |                 if func.fails >= fails:
+188 |                     func.blocked = datetime.now()
+189 |                 raise
+190 |             else:
+191 |                 func.fails = 0
+192 |                 return result
+193 |         return wrapper
+194 |     return decorator
+195 | 
+196 | 
+197 | def throttle(period):
+198 |     """Allows only one run in a period, the rest is skipped"""
+199 |     if isinstance(period, timedelta):
+200 |         period = timedelta.total_seconds()
+201 | 
+202 |     def decorator(func):
+203 |         func.blocked_until = None
+204 | 
+205 |         @wraps(func)
+206 |         def wrapper(*args, **kwargs):
+207 |             now = time.time()
+208 |             if func.blocked_until and func.blocked_until > now:
+209 |                 return
+210 |             func.blocked_until = now + period
+211 | 
+212 |             return func(*args, **kwargs)
+213 | 
+214 |         return wrapper
+215 | 
+216 |     return decorator
+217 | 
+218 | 
+219 | ### Post processing decorators
+220 | 
+221 | @decorator
+222 | def post_processing(call, func):
+223 |     """Post processes decorated function result with func."""
+224 |     return func(call())
+225 | 
+226 | collecting = post_processing(list)
+227 | collecting.__name__ = 'collecting'
+228 | collecting.__doc__ = "Transforms a generator into list returning function."
+229 | 
+230 | @decorator
+231 | def joining(call, sep):
+232 |     """Joins decorated function results with sep."""
+233 |     return sep.join(map(sep.__class__, call()))
+234 | 
+235 | 
+236 | ### Initialization helpers
+237 | 
+238 | def once_per(*argnames):
+239 |     """Call function only once for every combination of the given arguments."""
+240 |     def once(func):
+241 |         lock = threading.Lock()
+242 |         done_set = set()
+243 |         done_list = list()
+244 | 
+245 |         get_arg = arggetter(func)
+246 | 
+247 |         @wraps(func)
+248 |         def wrapper(*args, **kwargs):
+249 |             with lock:
+250 |                 values = tuple(get_arg(name, args, kwargs) for name in argnames)
+251 |                 if isinstance(values, Hashable):
+252 |                     done, add = done_set, done_set.add
+253 |                 else:
+254 |                     done, add = done_list, done_list.append
+255 | 
+256 |                 if values not in done:
+257 |                     add(values)
+258 |                     return func(*args, **kwargs)
+259 |         return wrapper
+260 |     return once
+261 | 
+262 | once = once_per()
+263 | once.__doc__ = "Let function execute once, noop all subsequent calls."
+264 | 
+265 | def once_per_args(func):
+266 |     """Call function once for every combination of values of its arguments."""
+267 |     return once_per(*get_argnames(func))(func)
+268 | 
+269 | 
+270 | @decorator
+271 | def wrap_with(call, ctx):
+272 |     """Turn context manager into a decorator"""
+273 |     with ctx:
+274 |         return call()
+275 | 
+--- END SOURCE FILE ---
+
+Trace the relevant data flow, then propose the fix, using the search/replace block format shown above.
+
+--- MODEL RESPONSE (iteration 1) ---
+The `throttle` decorator is designed to limit the rate at which a function can be called. When it encounters a `datetime.timedelta` object as the period argument, it attempts to convert it to seconds using `timedelta.total_seconds()`. However, the method call is incorrectly formatted, causing a `TypeError`.
+
+To fix this, we need to ensure that the method call is correctly formatted and that the conversion from `timedelta` to seconds is handled properly.
+
+Here's the proposed fix:
+
+<<<FILE: funcy/flow.py>>>
+<<<SEARCH>>>
+if isinstance(period, timedelta):
+    period = timedelta.total_seconds()
+<<<REPLACE>>>
+if isinstance(period, timedelta):
+    period = period.total_seconds()
+<<<END>>>
+
+--- DIFF (iteration 1) ---
+diff --git a/funcy/flow.py b/funcy/flow.py
+index 770517b..6f0f743 100644
+--- a/funcy/flow.py
++++ b/funcy/flow.py
+@@ -197,7 +197,7 @@ def limit_error_rate(fails, timeout, exception=ErrorRateExceeded):
+ def throttle(period):
+     """Allows only one run in a period, the rest is skipped"""
+     if isinstance(period, timedelta):
+-        period = timedelta.total_seconds()
++        period = period.total_seconds()
+ 
+     def decorator(func):
+         func.blocked_until = None
+
+
+--- AFTER FIX (iteration 1): full suite ---
+passed=201 failed=0 errored=0 duration=0.18s
+Target test passing: True
+Regressions vs baseline: none
+
+>>> ITERATION 1 RESULT: SUCCESS
+
+======================================================================
+FINAL: funcy-throttle-timedelta -> success in 1 iteration(s)
+======================================================================
