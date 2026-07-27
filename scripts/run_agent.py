@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark.bugs import BUGS
-from src import model_client, workspace, test_runner
+from src import context, model_client, workspace, test_runner
 from src.bug_setup import setup_workspace
 from src.edit_parser import parse_edit_blocks
 from src.prompts import build_fix_prompt, build_retry_prompt
@@ -69,7 +69,7 @@ def run_agent(bug_id: str, max_iterations: int = DEFAULT_MAX_ITERATIONS):
     for iteration in range(1, max_iterations + 1):
         print(f"\n{'#'*70}\n# ITERATION {iteration}/{max_iterations}\n{'#'*70}")
 
-        current_file_content = workspace.read_file(repo_path, bug.file_path)
+        current_file_content = context.gather_context(repo_path, bug.file_path)
 
         if feedback_note is None:
             detail = test_runner.run_tests(

@@ -11,8 +11,25 @@ exact new code
 The SEARCH block's code content must match the source file exactly, line for line - \
 indentation is normalized automatically before matching, so don't worry about getting \
 whitespace exactly right, but the actual code on each line must match. Keep the change \
-minimal and scoped to the bug described. Do not include line numbers or explanations \
-inside the blocks."""
+minimal and scoped to the bug described. The source file below is shown with line \
+numbers for your reference only - do not include line numbers or explanations inside \
+the SEARCH/REPLACE blocks themselves, only the actual code content."""
+
+REASONING_INSTRUCTIONS = """Before writing the SEARCH/REPLACE block(s), first trace \
+(2-4 sentences, plain text) how the variable(s) central to the bug are used and \
+transformed by the surrounding code - including statements that appear BEFORE or AFTER \
+the section that looks most directly related to the failing test, not just the nearest \
+line. Bugs are sometimes caused by an interaction between separate statements \
+elsewhere in the same function, not a single isolated line - for example, a variable's \
+value may be substituted, normalized, or reassigned by a DIFFERENT statement later in \
+the function, which changes what the correct fix at the failing line actually is. Write \
+this trace before the edit block(s), then give the fix."""
+
+
+def _numbered(content: str) -> str:
+    lines = content.split("\n")
+    width = len(str(len(lines)))
+    return "\n".join(f"{i + 1:>{width}} | {line}" for i, line in enumerate(lines))
 
 
 def build_fix_prompt(bug_report: str, test_nodeid: str, traceback: str, file_path: str, file_content: str) -> str:
@@ -20,6 +37,8 @@ def build_fix_prompt(bug_report: str, test_nodeid: str, traceback: str, file_pat
 failing test's traceback, and the relevant source file.
 
 {EDIT_FORMAT_INSTRUCTIONS}
+
+{REASONING_INSTRUCTIONS}
 
 --- BUG REPORT ---
 {bug_report}
@@ -30,11 +49,12 @@ failing test's traceback, and the relevant source file.
 --- TRACEBACK ---
 {traceback}
 
---- SOURCE FILE: {file_path} ---
-{file_content}
+--- SOURCE FILE (line numbers for reference only): {file_path} ---
+{_numbered(file_content)}
 --- END SOURCE FILE ---
 
-Propose the fix now, using the search/replace block format shown above."""
+Trace the relevant data flow, then propose the fix, using the search/replace block \
+format shown above."""
 
 
 def build_retry_prompt(bug_report: str, test_nodeid: str, file_path: str, file_content: str, feedback_note: str) -> str:
@@ -45,6 +65,8 @@ attempt was applied but did not fully succeed.
 
 {EDIT_FORMAT_INSTRUCTIONS}
 
+{REASONING_INSTRUCTIONS}
+
 --- BUG REPORT ---
 {bug_report}
 
@@ -54,8 +76,10 @@ attempt was applied but did not fully succeed.
 --- FEEDBACK FROM PREVIOUS ATTEMPT ---
 {feedback_note}
 
---- CURRENT SOURCE FILE (already reverted to its original, unmodified state): {file_path} ---
-{file_content}
+--- CURRENT SOURCE FILE (line numbers for reference only; already reverted to its \
+original, unmodified state): {file_path} ---
+{_numbered(file_content)}
 --- END SOURCE FILE ---
 
-Propose a corrected fix now, using the search/replace block format shown above."""
+Trace the relevant data flow, then propose a corrected fix, using the search/replace \
+block format shown above."""
