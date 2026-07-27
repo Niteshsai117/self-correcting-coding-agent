@@ -83,4 +83,96 @@ BUGS = {
         ),
         install_cmds=[["pytest-cov"]],
     ),
+    "tenacity-wait-underflow": Bug(
+        id="tenacity-wait-underflow",
+        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tenacity",
+        bug_commit="40fad18",  # c650fb4^
+        fix_commit="c650fb4",
+        test_file_path="tests/test_tenacity.py",
+        target_test_nodeid=(
+            "tests/test_tenacity.py::TestWaitConditions::"
+            "test_exponential_caps_when_max_multiplier_ratio_underflows"
+        ),
+        file_path="tenacity/wait.py",
+        bug_report=(
+            "wait_exponential's cap check computes `self.max / self.multiplier` before "
+            "taking its log to decide whether the wait time has exceeded `max`. With "
+            "extreme values (e.g. a very large multiplier and a very small max), this "
+            "division underflows to 0.0 in floating point, and the log of 0 raises "
+            "ValueError instead of the wait time being correctly capped at `max`."
+        ),
+        install_cmds=[["tornado>=6.0", "typeguard"]],
+    ),
+    "tenacity-ordinal-suffix": Bug(
+        id="tenacity-ordinal-suffix",
+        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tenacity",
+        bug_commit="d4e868d",  # 0bdf1d9^
+        fix_commit="0bdf1d9",
+        test_file_path="tests/test_utils.py",
+        target_test_nodeid="tests/test_utils.py::test_find_ordinal",
+        file_path="tenacity/_utils.py",
+        bug_report=(
+            "find_ordinal(pos_num), used to format retry-attempt numbers like '1st', "
+            "'2nd', '3rd', '4th', incorrectly assigns 'st'/'nd'/'rd' suffixes to "
+            "numbers greater than 20 that end in 11, 12, or 13 (e.g. 111 becomes "
+            "'111st' instead of '111th'). English ordinal rules always use 'th' for "
+            "any number whose last two digits are 11, 12, or 13, regardless of the "
+            "final digit."
+        ),
+        install_cmds=[["tornado>=6.0", "typeguard"]],
+    ),
+    "humanize-naturalsize-rollover": Bug(
+        id="humanize-naturalsize-rollover",
+        source_clone_path="/Users/user/Projects/scab-workspace/candidates/humanize",
+        bug_commit="7574e0c",  # 823ad60^
+        fix_commit="823ad60",
+        test_file_path="tests/test_filesize.py",
+        target_test_nodeid="tests/test_filesize.py::test_naturalsize[test_args70-1.0 MB]",
+        file_path="src/humanize/filesize.py",
+        bug_report=(
+            "naturalsize() picks which unit suffix to use (kB, MB, GB, ...) based on "
+            "the unrounded byte count, then formats the mantissa separately with "
+            "rounding applied afterward. When the rounded mantissa reaches the base "
+            "(e.g. 999999 bytes is 999.999 kB, which rounds to 1000.0), the result is "
+            "rendered as '1000.0 kB' instead of correctly carrying over to the next "
+            "unit as '1.0 MB'."
+        ),
+        install_cmds=[["freezegun", "pytest-benchmark", "pytest-codspeed", "pytest-cov"]],
+        full_suite_args=["-p", "no:codspeed", "--benchmark-skip"],
+    ),
+    "slugify-uppercase-early-return": Bug(
+        id="slugify-uppercase-early-return",
+        source_clone_path="/Users/user/Projects/scab-workspace/candidates/python-slugify",
+        bug_commit="0116509",  # a243ccd^
+        fix_commit="a243ccd",
+        test_file_path="test.py",
+        target_test_nodeid="test.py::TestSlugify::test_pre_translation",
+        file_path="slugify/special.py",
+        bug_report=(
+            "add_uppercase_char(char_list), used to build the PRE_TRANSLATIONS table, "
+            "returns from inside its for-loop after processing only the first "
+            "character in the list, instead of after the loop completes. This means "
+            "only the first character's uppercase variant ever gets added, silently "
+            "dropping uppercase handling for every other character the function is "
+            "supposed to process."
+        ),
+        install_cmds=[["unidecode"]],
+        full_suite_args=["test.py"],
+    ),
+    "tinydb-lru-missing-update": Bug(
+        id="tinydb-lru-missing-update",
+        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tinydb",
+        bug_commit="87e7ed3",  # 781fb6c^
+        fix_commit="781fb6c",
+        test_file_path="tests/test_utils.py",
+        target_test_nodeid="tests/test_utils.py::test_lru_cache_set_update",
+        file_path="tinydb/utils.py",
+        bug_report=(
+            "LRUCache.set(key, value) does not update the stored value when the key "
+            "already exists: the branch taken for existing keys only moves the key to "
+            "the end of the LRU order, but never assigns the new value, so setting an "
+            "existing key to a new value silently keeps the old value instead."
+        ),
+        install_cmds=[["pytest-cov"]],
+    ),
 }
