@@ -3,11 +3,16 @@ test from the fix commit, create a venv, install deps. Used by both the Phase 1
 baseline script and the Phase 2 self-correcting agent so setup logic isn't duplicated.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
-WORKSPACE_ROOT = Path("/Users/user/Projects/scab-workspace/bugs")
+# Resolved relative to the current user's home dir, not hardcoded, so this file
+# doesn't embed a specific machine's username. Override with SCAB_WORKSPACE_ROOT.
+WORKSPACE_ROOT = Path(
+    os.environ.get("SCAB_WORKSPACE_ROOT", str(Path.home() / "Projects" / "scab-workspace" / "bugs"))
+)
 
 
 def setup_workspace(bug, workspace_root: Path = WORKSPACE_ROOT) -> Path:

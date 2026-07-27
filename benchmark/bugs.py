@@ -4,6 +4,16 @@ message/description, not a literal copy of a GitHub issue.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
+
+# Resolved at import time relative to the current user's home dir, not hardcoded, so
+# this file doesn't embed a specific machine's username. Override with the
+# SCAB_CANDIDATES_ROOT env var if your candidate clones live somewhere else.
+import os
+
+CANDIDATES_ROOT = Path(
+    os.environ.get("SCAB_CANDIDATES_ROOT", str(Path.home() / "Projects" / "scab-workspace" / "candidates"))
+)
 
 
 @dataclass
@@ -23,7 +33,7 @@ class Bug:
 BUGS = {
     "funcy-throttle-timedelta": Bug(
         id="funcy-throttle-timedelta",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/funcy",
+        source_clone_path=str(CANDIDATES_ROOT / "funcy"),
         bug_commit="e509059",  # 6c11198^
         fix_commit="6c11198",
         test_file_path="tests/test_flow.py",
@@ -46,7 +56,7 @@ BUGS = {
     ),
     "slugify-stopword-separator": Bug(
         id="slugify-stopword-separator",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/python-slugify",
+        source_clone_path=str(CANDIDATES_ROOT / "python-slugify"),
         bug_commit="4091b44",  # a1543fe^
         fix_commit="a1543fe",
         test_file_path="test.py",
@@ -67,7 +77,7 @@ BUGS = {
     ),
     "tinydb-lru-falsy": Bug(
         id="tinydb-lru-falsy",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tinydb",
+        source_clone_path=str(CANDIDATES_ROOT / "tinydb"),
         bug_commit="10644a0",  # dcf0a01^
         fix_commit="dcf0a01",
         test_file_path="tests/test_utils.py",
@@ -85,7 +95,7 @@ BUGS = {
     ),
     "tenacity-wait-underflow": Bug(
         id="tenacity-wait-underflow",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tenacity",
+        source_clone_path=str(CANDIDATES_ROOT / "tenacity"),
         bug_commit="40fad18",  # c650fb4^
         fix_commit="c650fb4",
         test_file_path="tests/test_tenacity.py",
@@ -105,7 +115,7 @@ BUGS = {
     ),
     "tenacity-ordinal-suffix": Bug(
         id="tenacity-ordinal-suffix",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tenacity",
+        source_clone_path=str(CANDIDATES_ROOT / "tenacity"),
         bug_commit="d4e868d",  # 0bdf1d9^
         fix_commit="0bdf1d9",
         test_file_path="tests/test_utils.py",
@@ -123,7 +133,7 @@ BUGS = {
     ),
     "humanize-naturalsize-rollover": Bug(
         id="humanize-naturalsize-rollover",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/humanize",
+        source_clone_path=str(CANDIDATES_ROOT / "humanize"),
         bug_commit="7574e0c",  # 823ad60^
         fix_commit="823ad60",
         test_file_path="tests/test_filesize.py",
@@ -142,7 +152,7 @@ BUGS = {
     ),
     "slugify-uppercase-early-return": Bug(
         id="slugify-uppercase-early-return",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/python-slugify",
+        source_clone_path=str(CANDIDATES_ROOT / "python-slugify"),
         bug_commit="0116509",  # a243ccd^
         fix_commit="a243ccd",
         test_file_path="test.py",
@@ -161,7 +171,7 @@ BUGS = {
     ),
     "tinydb-lru-missing-update": Bug(
         id="tinydb-lru-missing-update",
-        source_clone_path="/Users/user/Projects/scab-workspace/candidates/tinydb",
+        source_clone_path=str(CANDIDATES_ROOT / "tinydb"),
         bug_commit="87e7ed3",  # 781fb6c^
         fix_commit="781fb6c",
         test_file_path="tests/test_utils.py",
